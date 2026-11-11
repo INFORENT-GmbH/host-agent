@@ -4,6 +4,11 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.12.3 - 2026-11-11
+
+- Built with Go 1.27.4, which fixes a crash in the standard library's
+  HTTP/1 handling (MaxBytesReader header race).
+
 ## 1.12.2 - 2026-10-21
 
 - Built with Go 1.27.3, which makes the standard library distrust
