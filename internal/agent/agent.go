@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/INFORENT-GmbH/host-agent/internal/hostinfo"
 	"github.com/INFORENT-GmbH/host-agent/internal/localchecks"
 	"github.com/INFORENT-GmbH/host-agent/internal/protocol"
+	"github.com/INFORENT-GmbH/host-agent/internal/smart"
 	"github.com/INFORENT-GmbH/host-agent/internal/transport"
 	"github.com/INFORENT-GmbH/host-agent/internal/update"
 )
@@ -129,8 +131,14 @@ func Run(ctx context.Context, b brand.Brand, cfg config.Config, log *slog.Logger
 		collectors: collect.Default(),
 		live:       collect.Default(), // own rate state: live ticks must not shorten the 10 s windows
 		checks:     cs,
+		smart:      smartScanner(cs),
 		intervals:  DefaultIntervals,
 		onUpdate:   func(v string) { upd.Handle(ctx, v) },
+	}
+	if l.smart != nil {
+		// Rising error counters survive a restart (smart.Scanner.trackRising).
+		l.smart.SetStatePath(filepath.Join(b.StateDir(), "smart.json"))
+		l.smart.SetTTL(seconds(l.intervals.InventoryS))
 	}
 	return l.run(ctx, msgs)
 }
@@ -142,7 +150,10 @@ type loop struct {
 	live       []collect.Collector
 	checks     []checks.Check
 	satellite  *satellite
-	onUpdate   func(version string)
+	// smart is the SMART check's scanner; its scans become `disks` inventories.
+	smart    *smart.Scanner
+	smartGen uint64
+	onUpdate func(version string)
 
 	intervals     protocol.Intervals
 	disabled      []string
@@ -245,6 +256,7 @@ func (l *loop) checksAndDiscovery(ctx context.Context, now time.Time) {
 	if len(results) > 0 {
 		l.sendOrLog(protocol.TypeChecks, &protocol.Checks{Time: now.UnixMilli(), Results: results}, true)
 	}
+	l.disksInventory(now)
 	items, err := checks.Discover(ctx, l.checks)
 	if err != nil {
 		l.log.Warn("discovery", "err", err)
@@ -253,6 +265,36 @@ func (l *loop) checksAndDiscovery(ctx context.Context, now time.Time) {
 		l.sendOrLog(protocol.TypeDiscovery, &protocol.Discovery{Time: now.UnixMilli(), Items: items}, true)
 		l.discoveryHash, l.discoveryAt = hash, now
 	}
+}
+
+// disksInventory sends the `disks` inventory after every new SMART scan
+// (once per inventory interval; the check reads the same scan). Persisted
+// like checks: a scan during an outage still reaches the history.
+func (l *loop) disksInventory(now time.Time) {
+	if l.smart == nil {
+		return
+	}
+	snap, gen := l.smart.Last()
+	if snap == nil || gen == l.smartGen {
+		return
+	}
+	l.smartGen = gen
+	data, err := json.Marshal(snap)
+	if err != nil {
+		l.log.Error("disks inventory", "err", err)
+		return
+	}
+	l.sendOrLog(protocol.TypeInventory, &protocol.Inventory{Time: now.UnixMilli(), Kind: "disks", Hash: smart.Hash(data), Data: data}, true)
+}
+
+// smartScanner finds the scanner of the SMART check, if the check set has one.
+func smartScanner(cs []checks.Check) *smart.Scanner {
+	for _, c := range cs {
+		if s, ok := c.(interface{ Scanner() *smart.Scanner }); ok {
+			return s.Scanner()
+		}
+	}
+	return nil
 }
 
 // applyConfig takes a newer config; it reports whether intervals changed.
@@ -264,6 +306,9 @@ func (l *loop) applyConfig(c *protocol.AgentConfig) bool {
 	l.disabled = slices.Clone(c.DisabledCollectors)
 	changed := c.Intervals != l.intervals
 	l.intervals = c.Intervals
+	if l.smart != nil {
+		l.smart.SetTTL(seconds(c.Intervals.InventoryS))
+	}
 	l.log.Info("config applied", "version", c.Version, "intervals", c.Intervals, "disabled", c.DisabledCollectors)
 	return changed
 }

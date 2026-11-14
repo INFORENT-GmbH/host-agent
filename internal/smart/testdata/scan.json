@@ -1,0 +1,22 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.12-4-pve",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "--scan-open", "-j"],
+    "exit_status": 0
+  },
+  "devices": [
+    { "name": "/dev/sda", "info_name": "/dev/sda [SAT]", "type": "sat", "protocol": "ATA" },
+    { "name": "/dev/sdb", "info_name": "/dev/sdb [SAT]", "type": "sat", "protocol": "ATA" },
+    { "name": "/dev/sdc", "info_name": "/dev/sdc", "type": "scsi", "protocol": "SCSI" },
+    { "name": "/dev/nvme0", "info_name": "/dev/nvme0", "type": "nvme", "protocol": "NVMe" },
+    { "name": "/dev/bus/0", "info_name": "/dev/bus/0 [megaraid_disk_00]", "type": "megaraid,0", "protocol": "SCSI" },
+    { "name": "/dev/sdx", "info_name": "/dev/sdx", "type": "scsi", "protocol": "SCSI", "open_error": "/dev/sdx: Permission denied" },
+    { "name": "/dev/sda; rm -rf /", "info_name": "evil", "type": "sat", "protocol": "ATA" },
+    { "name": "/dev/sda", "info_name": "/dev/sda [SAT]", "type": "sat", "protocol": "ATA" }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 3],
+    "argv": ["smartctl", "-a", "-j", "-n", "standby", "-d", "scsi", "/dev/sda"],
+    "messages": [ { "string": "Device does not support SMART", "severity": "information" } ],
+    "exit_status": 4
+  },
+  "device": { "name": "/dev/sda", "info_name": "/dev/sda", "type": "scsi", "protocol": "SCSI" },
+  "scsi_vendor": "QEMU",
+  "scsi_product": "QEMU HARDDISK",
+  "scsi_model_name": "QEMU QEMU HARDDISK",
+  "scsi_revision": "2.5+",
+  "user_capacity": { "blocks": 83886080, "bytes": 42949672960 },
+  "logical_block_size": 512,
+  "rotation_rate": 0,
+  "serial_number": "drive-scsi0",
+  "smart_support": { "available": false }
+}

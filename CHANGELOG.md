@@ -4,6 +4,20 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.13.0 - 2026-11-14
+
+- New `smart` check and `disks` inventory: where smartmontools (≥ 7) is
+  installed, the agent reads every physical disk once per inventory
+  interval (default hourly) with `smartctl -j` — ATA/SATA, NVMe and SAS.
+  It reports model, serial, WWN, firmware, capacity, type, the overall
+  SMART verdict, temperature, power-on hours, power cycles, wear,
+  reallocated/pending/uncorrectable sectors, NVMe media errors and spare,
+  and the data written. Sleeping disks are not woken (`-n standby`);
+  virtual disks are skipped. Without smartctl the inventory says so.
+- Error counters are remembered across restarts (`smart.json` in the
+  state directory), so a rising sector count is reported even when it
+  happened while the agent was restarting.
+
 ## 1.12.3 - 2026-11-11
 
 - Built with Go 1.27.4, which fixes a crash in the standard library's

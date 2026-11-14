@@ -1,0 +1,35 @@
+{
+  "type": "inventory",
+  "seq": 46,
+  "data": {
+    "t": 1789567890000,
+    "kind": "disks",
+    "hash": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+    "data": {
+      "available": true,
+      "disks": [
+        {
+          "id": "SAMSUNG_MZQL23T8HCLS-00A07_S64HNE0R123456",
+          "dev": "/dev/nvme0",
+          "protocol": "nvme",
+          "kind": "nvme",
+          "model": "SAMSUNG MZQL23T8HCLS-00A07",
+          "serial": "S64HNE0R123456",
+          "firmware": "GDC5602Q",
+          "capacity_bytes": 3840755982336,
+          "smart_passed": true,
+          "temp_c": 41,
+          "power_on_hours": 20123,
+          "power_cycles": 33,
+          "wear_pct": 3,
+          "media_errors": 0,
+          "crit_warning": 0,
+          "spare_pct": 100,
+          "spare_threshold_pct": 10,
+          "written_bytes": 505679012352000,
+          "read_bytes": 632098759680000
+        }
+      ]
+    }
+  }
+}

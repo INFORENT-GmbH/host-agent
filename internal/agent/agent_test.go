@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/INFORENT-GmbH/host-agent/internal/checks"
 	"github.com/INFORENT-GmbH/host-agent/internal/collect"
 	"github.com/INFORENT-GmbH/host-agent/internal/protocol"
+	"github.com/INFORENT-GmbH/host-agent/internal/smart"
 )
 
 type sent struct {
@@ -150,4 +153,34 @@ func TestUpdateDelegated(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestDisksInventoryOncePerScan(t *testing.T) {
+	l, out, mu := newLoop()
+	sc := smart.NewScannerWith(nil, func(string) (string, error) { return "", errors.New("missing") })
+	l.checks = []checks.Check{checks.NewSmart(sc)}
+	l.smart = smartScanner(l.checks)
+	if l.smart != sc {
+		t.Fatal("scanner of the SMART check not found")
+	}
+	now := time.Now()
+	l.checksAndDiscovery(context.Background(), now)
+	l.checksAndDiscovery(context.Background(), now.Add(time.Minute))
+	mu.Lock()
+	defer mu.Unlock()
+	var inv []*protocol.Inventory
+	for _, s := range *out {
+		if s.t == protocol.TypeInventory {
+			inv = append(inv, s.msg.(*protocol.Inventory))
+			if !s.persist {
+				t.Error("inventory must be persisted")
+			}
+		}
+	}
+	if len(inv) != 1 || inv[0].Kind != "disks" || !strings.Contains(string(inv[0].Data), `"available":false`) {
+		t.Fatalf("inventories %+v", inv)
+	}
+	if inv[0].Hash != smart.Hash(inv[0].Data) {
+		t.Error("hash must cover the data")
+	}
 }
