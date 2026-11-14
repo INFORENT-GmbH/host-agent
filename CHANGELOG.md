@@ -4,6 +4,22 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.14.0 - 2026-11-14
+
+- New `mdraid` check: every Linux software RAID array in `/proc/mdstat`
+  with its slots (`[2/1] [U_]`), failed and spare members and a running
+  resync, recovery, reshape or check (progress and estimated finish).
+- New `ioerrors` check, one per whole disk (`sda`, `nvme0`, `vda`): disk
+  errors from the kernel log (`/dev/kmsg`) — failed block requests,
+  unreadable sectors ("critical medium error"), buffer I/O errors, NVMe
+  command timeouts and controller resets, ATA link resets — counted for
+  the last 24 hours and since boot. A restarted agent re-reads the kernel
+  buffer, so nothing since boot is lost.
+- Self-update: when the apt repository does not carry the requested
+  version yet, the update reports "package not available yet" (exit 75)
+  instead of apt's generic failure, so the portal retries it later and
+  does not count it against the release.
+
 ## 1.13.0 - 2026-11-14
 
 - New `smart` check and `disks` inventory: where smartmontools (≥ 7) is

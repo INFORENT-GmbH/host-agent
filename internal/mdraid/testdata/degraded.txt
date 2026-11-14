@@ -1,0 +1,9 @@
+Personalities : [raid1] [raid6] [raid5] [raid4]
+md127 : active raid5 sdd1[4](F) sdc1[2] sdb1[1] sda1[0]
+      5860270080 blocks super 1.2 level 5, 512k chunk, algorithm 2 [4/3] [UUU_]
+      bitmap: 5/15 pages [20KB], 65536KB chunk
+
+md0 : active raid1 sdb2[1] sda2[0](F)
+      523264 blocks super 1.2 [2/1] [_U]
+
+unused devices: <none>

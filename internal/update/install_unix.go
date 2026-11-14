@@ -37,21 +37,47 @@ func (m *Manager) run(ctx context.Context, version string) {
 	}
 	if err != nil {
 		m.clearPending()
+		if exitCode(err) == exitNotAvailable {
+			// The repo does not carry the version (yet): no verdict on the
+			// release, the gateway does not count it and retries later.
+			m.fail(version, fmt.Sprintf("%s: %s=%s (exit %d)", NotAvailablePrefix, m.b.Name(), version, exitNotAvailable))
+			return
+		}
 		m.fail(version, oneLine(fmt.Sprintf("%v: %s", err, out)))
 		return
 	}
 	m.waitForRestart(ctx, version)
 }
 
-// script is the transient unit's command: refresh only our apt source, then
-// upgrade to exactly the requested version. The version was validated against
-// the protocol's strict pattern before it gets anywhere near this line.
+// exitNotAvailable is the script's own exit code (EX_TEMPFAIL) when apt
+// does not know the requested version — apt itself says 100 for that and for
+// every real failure alike (dpkg, postinst), so the script checks first.
+const exitNotAvailable = 75
+
+// NotAvailablePrefix starts the failure text for exitNotAvailable; the gateway
+// (agent-gateway/src/updates.ts::NOT_AVAILABLE_PREFIX) keys on it.
+const NotAvailablePrefix = "package not available yet"
+
+// script is the transient unit's command: refresh only our apt source, check
+// that it carries the version, then upgrade to exactly that version. The
+// version was validated against the protocol's strict pattern before it gets
+// anywhere near this line.
 func (m *Manager) script(version string) string {
 	list := m.b.AptSourceFile()
 	return fmt.Sprintf(
 		"if [ -f %[1]q ]; then apt-get update -o Dir::Etc::SourceList=%[1]q -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0; else apt-get update; fi\n"+
+			"apt-cache show --no-all-versions %[2]s=%[3]s >/dev/null 2>&1 || exit %[4]d\n"+
 			"exec apt-get -y install --only-upgrade %[2]s=%[3]s",
-		list, m.b.Name(), version)
+		list, m.b.Name(), version, exitNotAvailable)
+}
+
+// exitCode is the command's own exit status, -1 when it did not exit.
+func exitCode(err error) int {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.Exited() {
+		return ee.ExitCode()
+	}
+	return -1
 }
 
 // killedBySignal: the command did not exit on its own but was terminated —
