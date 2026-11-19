@@ -4,6 +4,11 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.14.1 - 2026-11-19
+
+- Dependencies updated: gosnmp 1.47, gopsutil 4.26.10, golang.org/x/sys
+  0.50. No change in behaviour.
+
 ## 1.14.0 - 2026-11-14
 
 - New `mdraid` check: every Linux software RAID array in `/proc/mdstat`

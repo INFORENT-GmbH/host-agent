@@ -71,7 +71,7 @@ func runCommand(ctx context.Context, timeout time.Duration, name string, args ..
 		return stdout.Bytes(), 0, nil
 	case <-ctx.Done():
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		<-done
+		<-done //nolint:errcheck // Wait only reports the SIGKILL sent above; waiting for it is the point
 		return nil, -1, fmt.Errorf("timed out after %s", timeout)
 	}
 }

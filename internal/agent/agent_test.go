@@ -111,7 +111,9 @@ func TestLiveModeExpiresAndIsNotPersisted(t *testing.T) {
 	msgs <- gatewayMsg{protocol.TypeLive, &protocol.Live{On: true, IntervalMs: 500, TTLS: 1}}
 	time.Sleep(2500 * time.Millisecond)
 	cancel()
-	<-done
+	if err := <-done; err != nil {
+		t.Errorf("run: %v", err)
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -152,7 +154,9 @@ func TestUpdateDelegated(t *testing.T) {
 		t.Error("update not delegated")
 	}
 	cancel()
-	<-done
+	if err := <-done; err != nil {
+		t.Errorf("run: %v", err)
+	}
 }
 
 func TestDisksInventoryOncePerScan(t *testing.T) {
