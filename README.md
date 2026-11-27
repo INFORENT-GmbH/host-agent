@@ -79,7 +79,7 @@ how to report a vulnerability.
 ## Usage
 
 The agent is installed and enrolled with the setup command shown in the
-portal (*Monitoring → Servers → Add server*). The CLI:
+portal (*Server Monitoring → Add server*). The CLI:
 
 ```
 <brand>-agent enroll -url https://<gateway> -token <token>   # register this host
