@@ -1,0 +1,41 @@
+{
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      5
+    ],
+    "pre_release": false,
+    "svn_revision": "5714",
+    "platform_info": "x86_64-linux-7.0.14-30-pve",
+    "build_info": "(local build)",
+    "argv": [
+      "smartctl",
+      "-i",
+      "-j",
+      "-d",
+      "cciss,12",
+      "/dev/sda"
+    ],
+    "exit_status": 2
+  },
+  "local_time": {
+    "time_t": 1796149730,
+    "asctime": "Tue Dec  1 19:28:50 2026 CET"
+  },
+  "device": {
+    "name": "/dev/sda",
+    "info_name": "/dev/sda [cciss_disk_12] [SCSI]",
+    "type": "cciss",
+    "protocol": "SCSI"
+  },
+  "scsi_vendor": "PMCSIERA",
+  "scsi_product": "SRC 8x6G",
+  "model_name": "PMCSIERA SRC 8x6G",
+  "scsi_model_name": "PMCSIERA SRC 8x6G",
+  "scsi_revision": "RevC",
+  "scsi_version": "SPC-3"
+}
