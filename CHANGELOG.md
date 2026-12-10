@@ -4,6 +4,11 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.14.3 - 2026-12-10
+
+- Built with Go 1.27.5, which fixes excessive CPU usage in the standard
+  library's HTTP/2 handling when many trailers are forwarded.
+
 ## 1.14.2 - 2026-12-01
 
 - Disk inventory: the physical disks behind an HP Smart Array controller
