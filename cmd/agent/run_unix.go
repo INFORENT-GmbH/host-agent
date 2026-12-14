@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"io"
+	"log/slog"
 	"os/signal"
 	"syscall"
 
@@ -18,3 +19,6 @@ func startAgent(b brand.Brand, stderr io.Writer) int {
 	defer stop()
 	return runAgent(ctx, b, stderr)
 }
+
+// serviceHousekeeping: systemd's unit carries Restart= itself, nothing to do.
+func serviceHousekeeping(brand.Brand, *slog.Logger) {}

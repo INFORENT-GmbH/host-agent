@@ -4,6 +4,26 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.14.4 - 2026-12-14
+
+- Windows: the service now sets its own recovery actions (restart after
+  10 s, then after 60 s) at every start when they are missing. Installs
+  from the MSI had none, so a crashed agent stayed down; existing installs
+  are fixed on their first start after this update.
+- Windows setup (`install.ps1`): no longer fails on Windows Server 2016 and
+  2019 (.NET before 4.8) before the download. TLS 1.3 is enabled only where
+  the system supports it; TLS 1.2 is always on.
+- One invalid entry no longer costs the whole frame: text with control
+  characters, invalid UTF-8 or above the length limit (for example from an
+  SNMP device, a mount point or an interface name) is cleaned and cut, and
+  entries with invalid names are dropped before sending. Before, the whole
+  tick of checks or metrics was discarded.
+- A buffered frame the gateway rejects three times in a row is logged and
+  dropped ("frame quarantined") instead of being resent after every
+  reconnect forever, which held back every frame behind it.
+- SNMP satellite: device strings are cut by characters, not bytes, so a
+  long name can no longer end in a broken character.
+
 ## 1.14.3 - 2026-12-10
 
 - Built with Go 1.27.5, which fixes excessive CPU usage in the standard

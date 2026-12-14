@@ -207,15 +207,17 @@ func (r *sourceRunner) report(now time.Time, ok bool, errText string, id snmp.Id
 		r.log.Warn("poll failed", "source", r.cfg.ID, "address", r.cfg.Address, "err", errText)
 	}
 	r.lastStatus = state
+	// Device strings: cut in runes and cleaned (the byte cut used here before
+	// could split a character and produce invalid UTF-8).
 	r.sendMsg(protocol.TypeSourceStatus, &protocol.SourceStatus{
 		Time:        now.UnixMilli(),
 		Source:      r.cfg.ID,
 		Target:      r.cfg.Target,
 		OK:          ok,
-		Error:       truncate(errText, protocol.MaxSummary),
-		SysName:     truncate(id.Name, protocol.MaxShortText),
-		SysObjectID: truncate(id.ObjectID, protocol.MaxShortText),
-		Vendor:      truncate(id.Vendor, 32),
+		Error:       protocol.CleanMultiline(errText, protocol.MaxSummary),
+		SysName:     protocol.CleanLine(id.Name, protocol.MaxShortText),
+		SysObjectID: protocol.CleanLine(id.ObjectID, protocol.MaxShortText),
+		Vendor:      protocol.CleanLine(id.Vendor, 32),
 	})
 }
 
@@ -249,11 +251,4 @@ func sessionConfig(c protocol.SourceConfig) snmp.Config {
 		Timeout:   time.Duration(c.TimeoutMS) * time.Millisecond,
 		Retries:   c.Retries,
 	}
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }

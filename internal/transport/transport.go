@@ -12,6 +12,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +38,25 @@ var ErrUnauthorized = errors.New("gateway rejected the host token")
 // CloseUnauthorized is the WebSocket close code the gateway uses for a
 // revoked token.
 const CloseUnauthorized websocket.StatusCode = 4001
+
+// CloseFrameRejected is the close code the gateway uses when its schema
+// rejects a data frame (agent-gateway app.ts FRAME_REJECTED_CLOSE). Over
+// HTTPS push the gateway names the frame in rejectedSeqHeader instead.
+const CloseFrameRejected = websocket.StatusInvalidFramePayloadData
+
+const (
+	rejectedSeqHeader    = "X-Rejected-Seq"
+	rejectedReasonHeader = "X-Rejected-Reason"
+)
+
+// QuarantineAfter: a buffered frame the gateway rejected this many times in a
+// row is logged and dropped. Before 1.14.4 it was sent again after every
+// reconnect — forever, and every frame behind it waited with it.
+const QuarantineAfter = 3
+
+// sanitizeWarnEvery limits the warning about repaired entries: a bad mount
+// name would otherwise log one line per tick.
+const sanitizeWarnEvery = 10 * time.Minute
 
 // Options configure a Client. Zero durations take the defaults.
 type Options struct {
@@ -70,6 +91,14 @@ type Client struct {
 	mu   sync.Mutex
 	wake chan struct{}
 	live chan liveFrame
+	// rejected: the oldest pending frame the gateway turned down, and how
+	// often in a row (quarantine).
+	rejected struct {
+		seq   uint64
+		count int
+	}
+	// sanitizeWarned: when the repair warning was last logged, per type.
+	sanitizeWarned map[protocol.Type]time.Time
 }
 
 type liveFrame struct {
@@ -125,6 +154,7 @@ func New(o Options) (*Client, error) {
 // buffer and picked up by the connection (now or after a reconnect); live
 // frames go out only while a WebSocket is up and are dropped otherwise.
 func (c *Client) Send(t protocol.Type, msg protocol.Message, persist bool) error {
+	c.sanitize(t, msg)
 	seq, err := c.o.Buffer.NextSeq()
 	if err != nil {
 		return err
@@ -161,6 +191,101 @@ func (c *Client) Send(t protocol.Type, msg protocol.Message, persist bool) error
 	return nil
 }
 
+// sanitize repairs or drops what the gateway would reject, so one bad entry
+// does not cost the whole frame (protocol.Sanitizer).
+func (c *Client) sanitize(t protocol.Type, msg protocol.Message) {
+	s, ok := msg.(protocol.Sanitizer)
+	if !ok {
+		return
+	}
+	n := s.Sanitize()
+	if n == 0 {
+		return
+	}
+	now := time.Now()
+	c.mu.Lock()
+	if c.sanitizeWarned == nil {
+		c.sanitizeWarned = map[protocol.Type]time.Time{}
+	}
+	warn := now.Sub(c.sanitizeWarned[t]) >= sanitizeWarnEvery
+	if warn {
+		c.sanitizeWarned[t] = now
+	}
+	c.mu.Unlock()
+	if warn {
+		c.o.Logger.Warn("repaired or dropped invalid entries before sending (overlong or control characters in a text, invalid UTF-8, bad names)",
+			"type", t, "entries", n)
+	}
+}
+
+// frameRejected counts a rejection of the oldest pending frame and drops it
+// after QuarantineAfter in a row. seq names the rejected frame when the
+// gateway knows it (push); 0 means the oldest pending one — the gateway works
+// through frames in order and acknowledged everything before it.
+func (c *Client) frameRejected(seq uint64, reason string) {
+	first, frame, ok := c.oldestPending()
+	if !ok {
+		return
+	}
+	if seq != 0 && seq != first {
+		c.o.Logger.Warn("gateway rejected a frame that is not the oldest pending one", "seq", seq, "oldest", first, "reason", reason)
+		return
+	}
+	c.mu.Lock()
+	if c.rejected.seq == first {
+		c.rejected.count++
+	} else {
+		c.rejected.seq, c.rejected.count = first, 1
+	}
+	count := c.rejected.count
+	c.mu.Unlock()
+
+	typ := frameType(frame)
+	if count < QuarantineAfter {
+		c.o.Logger.Warn("gateway rejected a frame", "seq", first, "type", typ, "reason", reason, "rejections", count)
+		return
+	}
+	c.o.Logger.Error("frame quarantined: the gateway rejected it repeatedly; dropping it so the frames behind it get through",
+		"seq", first, "type", typ, "bytes", len(frame), "reason", reason, "rejections", count, "frame", head(frame, 512))
+	if err := c.o.Buffer.Ack(first); err != nil {
+		c.o.Logger.Error("dropping the quarantined frame failed", "seq", first, "err", err)
+		return
+	}
+	c.mu.Lock()
+	c.rejected.seq, c.rejected.count = 0, 0
+	c.mu.Unlock()
+}
+
+var errStop = errors.New("stop")
+
+func (c *Client) oldestPending() (uint64, []byte, bool) {
+	var rec buffer.Record
+	found := false
+	_ = c.o.Buffer.Pending(func(r buffer.Record) error {
+		rec, found = r, true
+		return errStop
+	})
+	return rec.Seq, rec.Frame, found
+}
+
+// frameType reads the envelope's type for the log; "" when unreadable.
+func frameType(frame []byte) string {
+	var env struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(frame, &env) != nil {
+		return ""
+	}
+	return env.Type
+}
+
+func head(b []byte, n int) string {
+	if len(b) > n {
+		return string(b[:n]) + "…"
+	}
+	return string(b)
+}
+
 // Run keeps a connection up until ctx ends.
 func (c *Client) Run(ctx context.Context) {
 	failures, attempt := 0, 0
@@ -171,6 +296,10 @@ func (c *Client) Run(ctx context.Context) {
 			return
 		}
 		var dialErr *dialError
+		var closeErr websocket.CloseError
+		if errors.As(err, &closeErr) && closeErr.Code == CloseFrameRejected {
+			c.frameRejected(0, closeErr.Reason)
+		}
 		switch {
 		case errors.Is(err, ErrUnauthorized):
 			c.o.Logger.Error("gateway rejected the host token; re-enroll the host", "retry_in", c.o.UnauthorizedBackoff)
@@ -216,6 +345,7 @@ func (c *Client) helloFrame() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.sanitize(protocol.TypeHello, h)
 	return protocol.Encode(protocol.TypeHello, 0, h)
 }
 
@@ -444,7 +574,15 @@ func (c *Client) pushOnce(ctx context.Context) error {
 			c.handle(line)
 		}
 	}
-	return sc.Err()
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	// After the acks: the gateway stopped at a frame its schema rejected.
+	if v := resp.Header.Get(rejectedSeqHeader); v != "" {
+		seq, _ := strconv.ParseUint(v, 10, 64) // unreadable = 0 = the oldest pending frame
+		c.frameRejected(seq, resp.Header.Get(rejectedReasonHeader))
+	}
+	return nil
 }
 
 // backoff: exponential from 1 s up to maxDelay with jitter, so a gateway

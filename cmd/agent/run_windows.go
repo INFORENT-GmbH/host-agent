@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 
@@ -28,6 +29,22 @@ func startAgent(b brand.Brand, stderr io.Writer) int {
 		return 1
 	}
 	return h.code
+}
+
+// serviceHousekeeping gives the service its recovery actions when the SCM
+// started us and they are missing (recovery.go) — an MSI install has none.
+// A failure is a warning, not a reason to stop: the agent still monitors.
+func serviceHousekeeping(b brand.Brand, log *slog.Logger) {
+	if inService, err := svc.IsWindowsService(); err != nil || !inService {
+		return
+	}
+	changed, err := ensureRecovery(b.Name())
+	switch {
+	case err != nil:
+		log.Warn("service recovery actions not set, the agent will not restart after a crash", "err", err)
+	case changed:
+		log.Info("service recovery actions set: restart after 10 s, then after 60 s")
+	}
 }
 
 // serviceHandler answers the SCM. The agent itself runs in a goroutine; a

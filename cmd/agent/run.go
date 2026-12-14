@@ -40,6 +40,9 @@ func runAgent(ctx context.Context, b brand.Brand, stderr io.Writer) int {
 		defer func() { _ = closeLog.Close() }()
 	}
 	log.Info("starting", "agent", b.Name(), "version", buildinfo.Version, "gateway", cfg.Server.URL)
+	// Platform housekeeping before the agent runs: on Windows the service
+	// gives itself its recovery actions (recovery.go); a no-op elsewhere.
+	serviceHousekeeping(b, log)
 
 	if err := agent.Run(ctx, b, cfg, log); err != nil {
 		log.Error("agent stopped", "err", err)

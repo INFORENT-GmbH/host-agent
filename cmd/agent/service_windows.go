@@ -90,13 +90,9 @@ func installService(m *mgr.Mgr, b brand.Brand, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = s.Close() }()
-	// Restart the agent if it ever dies: a monitoring agent that stays down
-	// after one crash is worse than no monitoring, because the host looks
-	// quiet rather than broken.
-	if err := s.SetRecoveryActions([]mgr.RecoveryAction{
-		{Type: mgr.ServiceRestart, Delay: 10 * time.Second},
-		{Type: mgr.ServiceRestart, Delay: 60 * time.Second},
-	}, 86400); err != nil {
+	// Restart the agent if it ever dies (recovery.go). The service sets them
+	// again at every start, so a failure here heals itself.
+	if err := setRecovery(s); err != nil {
 		_, _ = fmt.Fprintf(stderr, "warning: recovery actions for %s: %v\n", b.Name(), err)
 	}
 	_, _ = fmt.Fprintf(stdout, "%s installed\n", b.Name())
@@ -133,4 +129,51 @@ func withService(m *mgr.Mgr, b brand.Brand, stderr io.Writer, fn func(*mgr.Servi
 	}
 	defer func() { _ = s.Close() }()
 	return fn(s)
+}
+
+// setRecovery writes wantRecovery to the service.
+func setRecovery(s *mgr.Service) error {
+	actions := make([]mgr.RecoveryAction, len(wantRecovery))
+	for i, w := range wantRecovery {
+		actions[i] = mgr.RecoveryAction{Type: mgr.NoAction, Delay: w.Delay}
+		if w.Restart {
+			actions[i].Type = mgr.ServiceRestart
+		}
+	}
+	return s.SetRecoveryActions(actions, wantRecoveryResetS)
+}
+
+// ensureRecovery gives the running service its recovery actions if it lacks
+// them — an MSI install registers none (recovery.go). Idempotent: reads first
+// and writes only on a difference. changed reports whether it wrote.
+func ensureRecovery(name string) (changed bool, err error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false, fmt.Errorf("service control manager: %w", err)
+	}
+	defer func() { _ = m.Disconnect() }()
+	s, err := m.OpenService(name)
+	if err != nil {
+		return false, fmt.Errorf("opening %s: %w", name, err)
+	}
+	defer func() { _ = s.Close() }()
+	have, err := s.RecoveryActions()
+	if err != nil {
+		return false, fmt.Errorf("reading recovery actions: %w", err)
+	}
+	reset, err := s.ResetPeriod()
+	if err != nil {
+		return false, fmt.Errorf("reading reset period: %w", err)
+	}
+	steps := make([]recoveryStep, len(have))
+	for i, a := range have {
+		steps[i] = recoveryStep{Restart: a.Type == mgr.ServiceRestart, Delay: a.Delay}
+	}
+	if recoveryUpToDate(steps, reset) {
+		return false, nil
+	}
+	if err := setRecovery(s); err != nil {
+		return false, fmt.Errorf("setting recovery actions: %w", err)
+	}
+	return true, nil
 }

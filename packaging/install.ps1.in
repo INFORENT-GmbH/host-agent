@@ -39,8 +39,17 @@ $ExePath    = Join-Path $InstallDir "$Pkg.exe"
 $ConfigDir  = Join-Path $env:ProgramData $Pkg
 
 # Enable TLS 1.2 explicitly: Windows Server 2016 still negotiates TLS 1.0 by
-# default, and the installer download must not fall back to it.
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+# default, and the installer download must not fall back to it. TLS 1.3 only
+# where .NET knows it: the enum name Tls13 exists from .NET 4.8 on, and
+# Windows Server 2016/2019 ship 4.6/4.7 — under Set-StrictMode the bare name
+# threw before anything was downloaded. 12288 is its value; an older .NET
+# rejects it (cast or assignment), and the catch keeps TLS 1.2.
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]12288
+} catch {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
 
 $script:Step = 0
 $script:Steps = 6

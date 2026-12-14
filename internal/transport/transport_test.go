@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,6 +52,9 @@ type gateway struct {
 	noWS      bool // answer 404 on /v1/ws
 	pushes    atomic.Int32
 	extra     [][]byte // sent right after welcome
+	// rejectSeq: the gateway's schema turns this frame down — WS closes with
+	// 1007, push stops there and names it in X-Rejected-Seq.
+	rejectSeq uint64
 }
 
 func (g *gateway) handler() http.Handler {
@@ -100,6 +104,10 @@ func (g *gateway) handler() http.Handler {
 			g.mu.Lock()
 			g.received = append(g.received, env.Seq)
 			g.mu.Unlock()
+			if g.rejectSeq != 0 && env.Seq == g.rejectSeq {
+				_ = conn.Close(CloseFrameRejected, "results[0].item contains control characters")
+				return
+			}
 			n++
 			if g.autoAck {
 				_ = conn.Write(ctx, websocket.MessageText, ack(env.Seq))
@@ -133,6 +141,11 @@ func (g *gateway) handler() http.Handler {
 				g.mu.Lock()
 				g.received = append(g.received, env.Seq)
 				g.mu.Unlock()
+				if g.rejectSeq != 0 && env.Seq == g.rejectSeq {
+					w.Header().Set(rejectedSeqHeader, strconv.FormatUint(env.Seq, 10))
+					w.Header().Set(rejectedReasonHeader, "results[0].item contains control characters")
+					break
+				}
 				highest = env.Seq
 			}
 			first = false
@@ -334,5 +347,74 @@ func TestNewRejectsPlainHTTP(t *testing.T) {
 	}
 	if c.wsURL != "wss://gw.example.com/v1/ws" || c.pushURL != "https://gw.example.com/v1/push" {
 		t.Errorf("urls %s %s", c.wsURL, c.pushURL)
+	}
+}
+
+func countSeq(seqs []uint64, seq uint64) int {
+	n := 0
+	for _, s := range seqs {
+		if s == seq {
+			n++
+		}
+	}
+	return n
+}
+
+// A buffered frame the gateway rejects came back after every reconnect —
+// forever, and the frames behind it never got through. Now it is dropped
+// after QuarantineAfter rejections in a row.
+func TestRejectedFrameIsQuarantinedOverWebSocket(t *testing.T) {
+	g := &gateway{autoAck: true, rejectSeq: 2}
+	c, buf, stop := setup(t, g, nil)
+	defer stop()
+	for i := 1; i <= 4; i++ {
+		if err := c.Send(protocol.TypeMetrics, metrics(i), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "frames behind the rejected one delivered", func() bool {
+		got := g.seqs()
+		return pendingCount(buf) == 0 && slices.Contains(got, 3) && slices.Contains(got, 4)
+	})
+	if n := countSeq(g.seqs(), 2); n != QuarantineAfter {
+		t.Errorf("rejected frame sent %d times, want %d", n, QuarantineAfter)
+	}
+}
+
+func TestRejectedFrameIsQuarantinedOverPush(t *testing.T) {
+	g := &gateway{noWS: true, rejectSeq: 2}
+	c, buf, stop := setup(t, g, func(o *Options) { o.FallbackFor = 5 * time.Second })
+	defer stop()
+	for i := 1; i <= 3; i++ {
+		if err := c.Send(protocol.TypeMetrics, metrics(i), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "push drained past the rejected frame", func() bool {
+		return pendingCount(buf) == 0 && slices.Contains(g.seqs(), 3)
+	})
+	if n := countSeq(g.seqs(), 2); n != QuarantineAfter {
+		t.Errorf("rejected frame pushed %d times, want %d", n, QuarantineAfter)
+	}
+}
+
+// One bad entry used to make Encode refuse the whole tick; Send now repairs
+// or drops it and sends the rest.
+func TestSendRepairsInvalidEntries(t *testing.T) {
+	g := &gateway{autoAck: true}
+	c, buf, stop := setup(t, g, nil)
+	defer stop()
+	ok := protocol.StateOK
+	msg := &protocol.Checks{Time: time.Now().UnixMilli(), Results: []protocol.CheckResult{
+		{Plugin: "df", Item: "/mnt/bell\a", State: &ok},
+		{Plugin: "Bad Plugin", State: &ok},
+		{Plugin: "snmp", Item: "port", Summary: "descr \xff\xfe", State: &ok},
+	}}
+	if err := c.Send(protocol.TypeChecks, msg, true); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	eventually(t, "delivered", func() bool { return pendingCount(buf) == 0 && len(g.seqs()) == 1 })
+	if len(msg.Results) != 2 || msg.Results[0].Item != "/mnt/bell " {
+		t.Errorf("results %+v", msg.Results)
 	}
 }
