@@ -4,6 +4,12 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.14.5 - 2026-12-14
+
+- A frame the gateway rejects is now counted even when the agent was still
+  writing as the gateway closed the connection. Before, that rejection went
+  uncounted and the frame was sent once more before quarantine.
+
 ## 1.14.4 - 2026-12-14
 
 - Windows: the service now sets its own recovery actions (restart after

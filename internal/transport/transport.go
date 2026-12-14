@@ -54,6 +54,10 @@ const (
 // reconnect — forever, and every frame behind it waited with it.
 const QuarantineAfter = 3
 
+// closeReasonWait bounds how long a session that failed on write waits for
+// the read loop to report the gateway's close reason.
+const closeReasonWait = 2 * time.Second
+
 // sanitizeWarnEvery limits the warning about repaired entries: a bad mount
 // name would otherwise log one line per tick.
 const sanitizeWarnEvery = 10 * time.Minute
@@ -395,7 +399,23 @@ func (c *Client) session(ctx context.Context) error {
 	}()
 
 	errc := make(chan error, 2)
-	go func() { errc <- c.readLoop(sctx, conn) }()
+	readErr := make(chan error, 1)
+	go func() { readErr <- c.readLoop(sctx, conn) }()
+	// A write or ping that fails because the gateway just closed the socket
+	// races the read loop, which sees WHY it closed (1007 = frame rejected).
+	// Prefer that reason; otherwise the rejection goes uncounted and the
+	// frame is resent once more before quarantine.
+	ended := func(err error) error {
+		select {
+		case rerr := <-readErr:
+			var closeErr websocket.CloseError
+			if errors.As(rerr, &closeErr) {
+				return rerr
+			}
+		case <-time.After(closeReasonWait):
+		}
+		return err
+	}
 	go func() {
 		t := time.NewTicker(c.o.PingInterval)
 		defer t.Stop()
@@ -429,18 +449,20 @@ func (c *Client) session(ctx context.Context) error {
 		})
 	}
 	if err := sendPending(); err != nil {
-		return err
+		return ended(err)
 	}
 	for {
 		select {
 		case <-sctx.Done():
 			_ = conn.Close(websocket.StatusNormalClosure, "agent stopping")
 			return sctx.Err()
-		case err := <-errc:
+		case err := <-readErr:
 			return err
+		case err := <-errc:
+			return ended(err)
 		case <-wake:
 			if err := sendPending(); err != nil {
-				return err
+				return ended(err)
 			}
 		case lf := <-live:
 			// The gateway drops anything not above the last seq it saw, so a
@@ -449,7 +471,7 @@ func (c *Client) session(ctx context.Context) error {
 				continue
 			}
 			if err := c.write(sctx, conn, lf.frame); err != nil {
-				return err
+				return ended(err)
 			}
 			lastSent = lf.seq
 		}
