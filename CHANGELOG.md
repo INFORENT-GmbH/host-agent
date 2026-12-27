@@ -4,6 +4,33 @@ Every released version of the agent, newest first. A version that changes
 shipped code gets a section here in the same change that bumps `VERSION`.
 The portal shows these notes next to each release.
 
+## 1.14.7 - 2026-12-26
+
+- Reboot check: the newest installed kernel is now chosen by version, not by the
+  file time of `/boot/vmlinuz-*`. A package of an older kernel series built later
+  no longer keeps the check on "reboot needed" after the reboot.
+- Windows: CD/DVD and ISO drives (CDFS/UDF, e.g. a ConfigDrive or virtio-win ISO)
+  are no longer monitored as file systems that are always 100 % full.
+- SMART behind MegaRAID/PERC: disks that share `/dev/bus/0` are kept apart by
+  their `megaraid,N` type, so a sleeping disk no longer shows the reading of
+  another one.
+
+## 1.14.6 - 2026-12-25
+
+- Windows: the service and `install.ps1` no longer abort with "executable name is
+  not <brand>-agent". The brand is now read from `<brand>-agent.exe` as well.
+- A full or read-only disk no longer silences the agent: when a frame cannot be
+  buffered it is sent unbuffered over the open connection, and a half-written
+  record is cut off so later frames stay readable.
+- A check that fails once (a local check script times out, D-Bus is briefly
+  gone) no longer drops its services from the discovery. The portal used to mark
+  them "vanished" and close an open incident as resolved.
+- SMART: a disk whose `smartctl` call times out or answers without a serial keeps
+  its last reading instead of being reported as removed.
+- SNMP: a lost ifTable walk or an exhausted poll budget now counts as a failed
+  poll. Before, the poll sent a discovery without ports and doubled the next
+  poll's traffic rates.
+
 ## 1.14.5 - 2026-12-14
 
 - A frame the gateway rejects is now counted even when the agent was still

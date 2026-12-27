@@ -43,6 +43,10 @@ func New(key, root string) (Brand, error) {
 // /usr/bin/acme-agent.
 func FromExecutable(path, root string) (Brand, error) {
 	base := filepath.Base(path)
+	// Windows: the MSI and install.ps1 start "<brand>-agent.exe" (os.Args[0] keeps the extension).
+	if len(base) > 4 && strings.EqualFold(base[len(base)-4:], ".exe") {
+		base = base[:len(base)-4]
+	}
 	if !strings.HasSuffix(base, binarySuffix) {
 		return Brand{}, fmt.Errorf("%w: %q", ErrNotBranded, base)
 	}

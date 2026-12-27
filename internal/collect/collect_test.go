@@ -55,6 +55,9 @@ func TestSelectMounts(t *testing.T) {
 		{Device: "/dev/loop3", Mountpoint: "/snap/core/1", Fstype: "squashfs"},
 		{Device: "srv:/export", Mountpoint: "/mnt/nfs", Fstype: "nfs4"},
 		{Device: "/dev/sdc1", Mountpoint: "/var/lib/docker/volumes", Fstype: "ext4"},
+		// Windows optical media (ConfigDrive, virtio-win ISO): CDFS/UDF, any case (P613)
+		{Device: "D:", Mountpoint: "D:", Fstype: "CDFS"},
+		{Device: "E:", Mountpoint: "E:", Fstype: "udf"},
 	}
 	var got []string
 	for _, p := range selectMounts(parts) {

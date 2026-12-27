@@ -39,6 +39,7 @@ type Check struct {
 	mu    sync.Mutex
 	cache map[string]cached // key: script path or "mrpe:"+name
 	last  []protocol.CheckResult
+	held  []protocol.CheckResult // services of scripts that failed on the latest run (discovered, no result)
 }
 
 type cached struct {
@@ -74,8 +75,17 @@ func (c *Check) Discover(ctx context.Context) ([]protocol.DiscoveredItem, error)
 	if last == nil {
 		last, err = c.Run(ctx, time.Now())
 	}
-	items := make([]protocol.DiscoveredItem, 0, len(last))
+	c.mu.Lock()
+	held := c.held
+	c.mu.Unlock()
+	items := make([]protocol.DiscoveredItem, 0, len(last)+len(held))
 	for _, r := range last {
+		items = append(items, protocol.DiscoveredItem{Plugin: r.Plugin, Item: r.Item})
+	}
+	// Services of a script that failed this run (timeout, crash) stay in the discovery: they just
+	// get no new result and go stale (UNKNOWN). Dropping them made the gateway mark them "vanished"
+	// and close an open incident as resolved.
+	for _, r := range held {
 		items = append(items, protocol.DiscoveredItem{Plugin: r.Plugin, Item: r.Item})
 	}
 	return items, err
@@ -105,6 +115,7 @@ func (c *Check) Run(ctx context.Context, now time.Time) ([]protocol.CheckResult,
 		errMu  sync.Mutex
 		fresh  = make([][]protocol.CheckResult, len(jobs))
 		useOld = make([]bool, len(jobs))
+		failed = make([]bool, len(jobs))
 	)
 	for i, j := range jobs {
 		c.mu.Lock()
@@ -125,6 +136,7 @@ func (c *Check) Run(ctx context.Context, now time.Time) ([]protocol.CheckResult,
 				errMu.Lock()
 				errs = append(errs, fmt.Errorf("%s: %w", j.key, err))
 				errMu.Unlock()
+				failed[i] = true
 			}
 			fresh[i] = res
 		}()
@@ -132,9 +144,18 @@ func (c *Check) Run(ctx context.Context, now time.Time) ([]protocol.CheckResult,
 	wg.Wait()
 
 	seen := map[[2]string]bool{}
-	var out []protocol.CheckResult
+	var out, held []protocol.CheckResult
 	c.mu.Lock()
 	for i, j := range jobs {
+		if failed[i] && len(fresh[i]) == 0 {
+			// Failed without any result: keep the last good run (its services stay discovered, no new
+			// result is sent) and do not cache the failure — the next tick tries again instead of
+			// waiting out the interval of a local/<seconds>/ script.
+			if prev, ok := c.cache[j.key]; ok {
+				held = append(held, prev.results...)
+			}
+			continue
+		}
 		if !useOld[i] {
 			c.cache[j.key] = cached{at: now, results: fresh[i]}
 		}
@@ -149,6 +170,7 @@ func (c *Check) Run(ctx context.Context, now time.Time) ([]protocol.CheckResult,
 		}
 	}
 	c.last = out
+	c.held = held
 	c.mu.Unlock()
 	return out, errors.Join(errs...)
 }

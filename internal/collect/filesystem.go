@@ -25,6 +25,9 @@ var skipFstypes = map[string]bool{
 	"securityfs": true, "squashfs": true, "sysfs": true, "tmpfs": true, "tracefs": true,
 	"nfs": true, "nfs4": true, "cifs": true, "smb3": true, "fuse.sshfs": true,
 	"glusterfs": true, "ceph": true, "fuse.cephfs": true, "9p": true, "virtiofs": true,
+	// Windows names optical media CDFS / UDF (ConfigDrive, virtio-win ISO in D:): always 100 % full (P613).
+	// Compared lower-case, see selectMounts.
+	"cdfs": true, "udf": true,
 }
 
 // skipMountPrefixes are container and runtime internals.
@@ -95,7 +98,7 @@ func Filesystems(ctx context.Context) ([]Filesystem, error) {
 func selectMounts(parts []disk.PartitionStat) []disk.PartitionStat {
 	byDevice := map[string]disk.PartitionStat{}
 	for _, p := range parts {
-		if skipFstypes[p.Fstype] || p.Mountpoint == "" || len(p.Mountpoint) > protocol.MaxLabelValue {
+		if skipFstypes[strings.ToLower(p.Fstype)] || p.Mountpoint == "" || len(p.Mountpoint) > protocol.MaxLabelValue {
 			continue
 		}
 		if skippedMount(p.Mountpoint) {

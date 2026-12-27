@@ -170,9 +170,11 @@ func (c *Client) Send(t protocol.Type, msg protocol.Message, persist bool) error
 	if persist {
 		dropped, err := c.o.Buffer.Append(seq, time.Now(), frame)
 		if err != nil {
-			return err
-		}
-		if dropped > 0 {
+			// Disk full or read-only: do not go silent (the portal would flag the host as down after 3 min).
+			// Send the frame unbuffered over the open connection instead, like live data.
+			c.o.Logger.Warn("send buffer write failed, sending unbuffered", "err", err)
+			persist = false
+		} else if dropped > 0 {
 			c.o.Logger.Warn("send buffer full, dropped oldest records", "dropped", dropped)
 		}
 	}

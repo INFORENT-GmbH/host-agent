@@ -170,16 +170,25 @@ func (s *Scanner) scan(ctx context.Context, now time.Time) *Snapshot {
 		out, _ := run(dctx, "-a", "-j", "-n", "standby", "-d", dev.Type, dev.Name)
 		dcancel()
 		d, res, err := ParseDevice(out, dev)
-		if strings.HasPrefix(dev.Type, "cciss,") && err == nil {
-			// Same block device for every disk of the controller: the bay number keeps them apart.
-			d.Dev = dev.Name + ":" + dev.Type
-			if res == Standby {
-				dev.Name = d.Dev
+		// Same block device for every disk behind a controller (HP cciss, MegaRAID/PERC `megaraid,N` and
+		// `sat+megaraid,N`: all `/dev/bus/0`): the bay number keeps them apart — in the reading AND in the lookup of
+		// the previous one, or a sleeping disk would take over the reading of the last listed one (P615).
+		if strings.HasPrefix(dev.Type, "cciss,") || strings.Contains(dev.Type, "megaraid,") {
+			dev.Name += ":" + dev.Type
+			if err == nil {
+				d.Dev = dev.Name
 			}
 		}
 		switch {
-		case err != nil:
-			continue
+		case err != nil, res == Skip:
+			// smartctl timed out or answered without a serial: a dying disk looks exactly like this. Carry the last
+			// known reading forward instead of dropping the disk — the portal would take it for removed, mark its
+			// service "vanished" and close the open SMART incident as resolved.
+			p, ok := prev[clean(dev.Name)]
+			if !ok {
+				continue
+			}
+			d = p
 		case res == Standby:
 			p, ok := prev[clean(dev.Name)]
 			if !ok {
@@ -187,8 +196,6 @@ func (s *Scanner) scan(ctx context.Context, now time.Time) *Snapshot {
 			}
 			p.Standby = true
 			d = p
-		case res == Skip:
-			continue
 		}
 		// One disk can show up twice (sat and scsi path, multipath).
 		if seen[d.ID] {

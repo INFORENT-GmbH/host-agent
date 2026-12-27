@@ -161,6 +161,48 @@ func TestReboot(t *testing.T) {
 	}
 }
 
+// TestRebootKernelSeries: two kernel series side by side (Ubuntu GA + HWE,
+// Proxmox 6.14 + 6.17). A package of the OLDER series built later has the newer
+// mtime; the running 6.17 kernel must not count as outdated because of it (P611).
+func TestRebootKernelSeries(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "boot"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"6.17.2-1-pve", "6.14.8-2-pve"} {
+		if err := os.WriteFile(filepath.Join(root, "boot", "vmlinuz-"+rel), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	older := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(filepath.Join(root, "boot", "vmlinuz-6.17.2-1-pve"), older, older); err != nil {
+		t.Fatal(err)
+	}
+	c := rebootCheck{root: root, release: func() string { return "6.17.2-1-pve" }}
+	r, _ := c.Run(context.Background(), time.Now())
+	if r[0].Values["kernel_outdated"] != 0 || r[0].Values["reboot_required"] != 0 {
+		t.Errorf("running newest series flagged outdated: %+v", r[0])
+	}
+	c.release = func() string { return "6.14.8-2-pve" }
+	r, _ = c.Run(context.Background(), time.Now())
+	if r[0].Values["kernel_outdated"] != 1 || !strings.Contains(r[0].Summary, "6.17.2-1-pve") {
+		t.Errorf("older running kernel not flagged: %+v", r[0])
+	}
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"6.12.43-amd64", "6.12.40-amd64", true},
+		{"6.12.9-amd64", "6.12.10-amd64", false},
+		{"6.8.0-45-generic", "6.8.0-9-generic", true},
+		{"6.14.8-2-pve", "6.14.8-2-pve", false},
+	} {
+		if got := kernelNewer(tc.a, tc.b); got != tc.want {
+			t.Errorf("kernelNewer(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
 func TestSummaryLimits(t *testing.T) {
 	long := strings.Repeat("x", protocol.MaxSummary+50)
 	if n := utf8.RuneCountInString(Summary(long)); n != protocol.MaxSummary {

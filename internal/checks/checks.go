@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -31,8 +32,17 @@ type Check interface {
 	Run(ctx context.Context, now time.Time) ([]protocol.CheckResult, error)
 }
 
+// lastDiscovered remembers each check's latest successful discovery. When a
+// check fails once (D-Bus gone, script timeout), its items stay discovered:
+// dropping them made the gateway mark the services "vanished", which closed
+// an open incident and sent a false all-clear.
+var (
+	lastDiscoveredMu sync.Mutex
+	lastDiscovered   = map[string][]protocol.DiscoveredItem{}
+)
+
 // Discover runs every check's discovery; one failing check does not hide
-// the others.
+// the others, and keeps its previous items.
 func Discover(ctx context.Context, cs []Check) ([]protocol.DiscoveredItem, error) {
 	var (
 		items []protocol.DiscoveredItem
@@ -40,9 +50,16 @@ func Discover(ctx context.Context, cs []Check) ([]protocol.DiscoveredItem, error
 	)
 	for _, c := range cs {
 		it, err := c.Discover(ctx)
+		lastDiscoveredMu.Lock()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Plugin(), err))
+			if len(it) == 0 {
+				it = lastDiscovered[c.Plugin()]
+			}
+		} else {
+			lastDiscovered[c.Plugin()] = slices.Clone(it)
 		}
+		lastDiscoveredMu.Unlock()
 		items = append(items, it...)
 	}
 	slices.SortFunc(items, func(a, b protocol.DiscoveredItem) int {

@@ -257,3 +257,41 @@ func TestScannerWithoutSmartctl(t *testing.T) {
 		t.Error("a missing smartctl must be looked for again soon")
 	}
 }
+
+// TestMegaRAIDStandbyKeepsDisksApart: behind a MegaRAID/PERC controller every disk is `/dev/bus/0`, only the type
+// (`megaraid,N`) differs. A sleeping disk 0 must keep ITS last reading — not take over disk 1's — and disk 1 must not
+// vanish (P615). Not run against a compiler when written: untested.
+func TestMegaRAIDStandbyKeepsDisksApart(t *testing.T) {
+	scan := []byte(`{"devices":[
+		{"name":"/dev/bus/0","info_name":"/dev/bus/0 [megaraid_disk_00]","type":"megaraid,0","protocol":"ATA"},
+		{"name":"/dev/bus/0","info_name":"/dev/bus/0 [megaraid_disk_01]","type":"megaraid,1","protocol":"ATA"}]}`)
+	files := map[string]string{"megaraid,0": "ata_hdd.json", "megaraid,1": "ata_ssd.json"}
+	runner := func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == "--scan-open" {
+			return scan, nil
+		}
+		return fixture(t, files[args[len(args)-2]]), nil // ... "-d", <type>, <name>
+	}
+	s := NewScanner()
+	s.run = runner
+	s.lookPath = func(string) (string, error) { return "/usr/sbin/smartctl", nil }
+	now := time.Unix(1_789_000_000, 0)
+	snap := s.Get(context.Background(), now)
+	if !snap.Available || len(snap.Disks) != 2 {
+		t.Fatalf("first scan: %+v", snap)
+	}
+
+	files["megaraid,0"] = "standby.json" // disk 0 goes to sleep
+	snap2 := s.Get(context.Background(), now.Add(2*time.Hour))
+	if len(snap2.Disks) != 2 {
+		t.Fatalf("second scan lost or duplicated a disk: %+v", snap2.Disks)
+	}
+	byID := map[string]Disk{}
+	for _, d := range snap2.Disks {
+		byID[d.ID] = d
+	}
+	hdd, ssd := byID["wwn-0x5000cca9b63fe24e"], byID["wwn-0x5002538e66af52a3"]
+	if !hdd.Standby || ssd.Standby || ssd.ID == "" {
+		t.Errorf("standby went to the wrong disk: hdd %+v ssd %+v", hdd, ssd)
+	}
+}

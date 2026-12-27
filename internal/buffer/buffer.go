@@ -149,15 +149,29 @@ func (b *Buffer) Append(seq uint64, at time.Time, frame []byte) (int, error) {
 	binary.BigEndian.PutUint32(hdr[16:], uint32(len(frame)))    // #nosec G115 -- frames are bounded by MaxMessageBytes
 	binary.BigEndian.PutUint32(hdr[20:], crc32.ChecksumIEEE(frame))
 	if _, err := b.active.Write(append(hdr[:], frame...)); err != nil {
+		b.rollbackTail(seg)
 		return 0, err
 	}
 	if err := b.active.Sync(); err != nil {
+		b.rollbackTail(seg)
 		return 0, err
 	}
 	seg.last, seg.newest = seq, at
 	seg.count++
 	seg.size += int64(headerSize + len(frame))
 	return b.enforceLimits(at)
+}
+
+// rollbackTail cuts a failed append (disk full, read-only file system) back
+// to the last good record. A partial record left behind made every later
+// record in the segment unreadable (ErrCorrupt) until the segment filled up
+// or the agent restarted.
+func (b *Buffer) rollbackTail(seg *segment) {
+	if b.active == nil {
+		return
+	}
+	_ = b.active.Truncate(seg.size)
+	_, _ = b.active.Seek(seg.size, io.SeekStart)
 }
 
 // Ack drops everything up to and including seq.

@@ -81,9 +81,20 @@ func (p *Poller) Poll(ctx context.Context, s Session, now time.Time) (Result, er
 		res.Discovery = append(res.Discovery, protocol.DiscoveredItem{Plugin: "uptime", Description: "Uptime"})
 	}
 
-	p.interfaces(ctx, s, now, &res)
+	ifErr := p.interfaces(ctx, s, now, &res)
 	p.resources(ctx, s, &res)
 	p.sensors(ctx, s, &res)
+
+	// A lost ifTable walk or an exhausted time budget is a failed poll, not an
+	// empty device: sending a discovery without ports would mark every port
+	// "vanished" (and close open incidents), and advancing prevAt without
+	// prev would double the next poll's traffic rates.
+	if ifErr != nil {
+		return res, fmt.Errorf("ifTable: %w", ifErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return res, fmt.Errorf("poll budget exhausted: %w", err)
+	}
 
 	p.prevAt = now
 	return res, nil
@@ -92,10 +103,10 @@ func (p *Poller) Poll(ctx context.Context, s Session, now time.Time) (Result, er
 // interfaces turns ifTable/ifXTable into one `if` service per port — the same
 // plugin, item and value names the local agent reports, so the existing
 // judgement and the existing graphs apply unchanged.
-func (p *Poller) interfaces(ctx context.Context, s Session, now time.Time, res *Result) {
+func (p *Poller) interfaces(ctx context.Context, s Session, now time.Time, res *Result) error {
 	base, err := s.Walk(ctx, oidIfTable)
 	if err != nil {
-		return
+		return err
 	}
 	ext, _ := s.Walk(ctx, oidIfXTable) // ifXTable is optional (old devices)
 
@@ -198,6 +209,7 @@ func (p *Poller) interfaces(ctx context.Context, s Session, now time.Time, res *
 		}
 	}
 	p.prev = next
+	return nil
 }
 
 // rate turns two counter readings into a per-second value. A counter that went

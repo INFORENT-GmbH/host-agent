@@ -3,6 +3,7 @@ package checks
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,7 +147,7 @@ func (c rebootCheck) Run(context.Context, time.Time) ([]protocol.CheckResult, er
 	flag, pkgs := c.flag()
 	running := c.runningRelease()
 	newest := c.newestKernel()
-	outdated := running != "" && newest != "" && newest != running
+	outdated := running != "" && newest != "" && kernelNewer(newest, running)
 	r := protocol.CheckResult{
 		Plugin: "reboot",
 		Values: map[string]float64{"reboot_required": boolValue(flag || outdated), "kernel_outdated": boolValue(outdated)},
@@ -187,23 +189,46 @@ func (c rebootCheck) runningRelease() string {
 	return runningKernel()
 }
 
-// newestKernel is the release of the most recently installed
-// /boot/vmlinuz-<release>. Install time, not version order: comparing
-// distribution kernel versions correctly is not worth the risk here.
+// newestKernel is the highest installed /boot/vmlinuz-<release> by version.
+// Not by file time: dpkg keeps the build time of the package as mtime, so a
+// package of an older series that was built later (Ubuntu GA + HWE, Proxmox
+// 6.14 + 6.17) counted as "newest installed" and kept the check on warn
+// even after a reboot (P611).
 func (c rebootCheck) newestKernel() string {
 	matches, _ := filepath.Glob(c.path("/boot/vmlinuz-*"))
-	var (
-		newest   string
-		newestAt time.Time
-	)
+	var newest string
 	for _, m := range matches {
 		info, err := os.Stat(m)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if info.ModTime().After(newestAt) {
-			newest, newestAt = strings.TrimPrefix(filepath.Base(m), "vmlinuz-"), info.ModTime()
+		rel := strings.TrimPrefix(filepath.Base(m), "vmlinuz-")
+		if newest == "" || kernelNewer(rel, newest) {
+			newest = rel
 		}
 	}
 	return newest
+}
+
+var kernelTokenRE = regexp.MustCompile(`[0-9]+|[^0-9]+`)
+
+// kernelNewer reports whether kernel release a is a higher version than b:
+// digit runs compare as numbers, everything else as text.
+func kernelNewer(a, b string) bool {
+	ta, tb := kernelTokenRE.FindAllString(a, -1), kernelTokenRE.FindAllString(b, -1)
+	for i := 0; i < len(ta) && i < len(tb); i++ {
+		x, y := ta[i], tb[i]
+		xn, xe := strconv.Atoi(x)
+		yn, ye := strconv.Atoi(y)
+		if xe == nil && ye == nil {
+			if xn != yn {
+				return xn > yn
+			}
+			continue
+		}
+		if c := strings.Compare(x, y); c != 0 {
+			return c > 0
+		}
+	}
+	return cmp.Compare(len(ta), len(tb)) > 0
 }

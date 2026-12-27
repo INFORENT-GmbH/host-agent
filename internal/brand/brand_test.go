@@ -15,6 +15,9 @@ func TestFromExecutable(t *testing.T) {
 		{path: "/usr/bin/acme-agent", key: "acme"},
 		{path: "acme-agent", key: "acme"},
 		{path: "/usr/bin/my-brand2-agent", key: "my-brand2"},
+		{path: "C:/Program Files/acme-agent/acme-agent.exe", key: "acme"}, // Windows service / install.ps1
+		{path: "acme-agent.EXE", key: "acme"},
+		{path: "/usr/bin/agent.exe", wantErr: true},
 		{path: "/usr/bin/agent", wantErr: true},
 		{path: "/usr/bin/acme", wantErr: true},
 		{path: "/usr/bin/ac-agent", wantErr: true},    // too short
